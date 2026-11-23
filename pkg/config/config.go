@@ -25,6 +25,12 @@ type DatabaseConfig struct {
 	Optional        bool
 }
 
+type SeedConfig struct {
+	AdminUsername string
+	AdminEmail    string
+	AdminPassword string
+}
+
 type Config struct {
 	AppName            string
 	AppEnv             string
@@ -38,9 +44,12 @@ type Config struct {
 	RateLimitBurst     int
 	StoragePath        string
 	StorageURL         string
+	ErrorLogPath       string
+	ErrorLogMaxSizeMB  int
 	SPAEnabled         bool
 	WSEnabled          bool
 	WSPath             string
+	Seed               SeedConfig
 	Databases          map[string]DatabaseConfig
 }
 
@@ -62,9 +71,16 @@ func LoadConfig() (*Config, error) {
 		RateLimitBurst:     getEnvAsInt("RATE_LIMIT_BURST", 40),
 		StoragePath:        getEnv("STORAGE_PATH", "./storage/uploads"),
 		StorageURL:         getEnv("STORAGE_URL", "/storage"),
+		ErrorLogPath:       getEnv("ERROR_LOG_PATH", "./storage/logs/error.log"),
+		ErrorLogMaxSizeMB:  getEnvAsInt("ERROR_LOG_MAX_SIZE_MB", 5),
 		SPAEnabled:         getEnvAsBool("SPA_ENABLED", false),
 		WSEnabled:          getEnvAsBool("WS_ENABLED", true),
 		WSPath:             getEnv("WS_PATH", "/ws"),
+		Seed: SeedConfig{
+			AdminUsername: strings.TrimSpace(getEnv("SEED_ADMIN_USERNAME", "admin")),
+			AdminEmail:    strings.TrimSpace(getEnv("SEED_ADMIN_EMAIL", "admin@layrd.local")),
+			AdminPassword: os.Getenv("SEED_ADMIN_PASSWORD"),
+		},
 		Databases:          make(map[string]DatabaseConfig),
 	}
 	if strings.EqualFold(cfg.AppEnv, "production") &&

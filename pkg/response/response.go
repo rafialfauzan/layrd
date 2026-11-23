@@ -62,7 +62,10 @@ func Paginated(c *gin.Context, message string, data any, page, limit int, totalR
 	JSON(c, http.StatusOK, true, message, data, meta, nil)
 }
 
+const ContextErrorMessageKey = "response_error_message"
+
 func Error(c *gin.Context, statusCode int, message string, errDetail any) {
+	c.Set(ContextErrorMessageKey, message)
 	JSON(c, statusCode, false, message, nil, nil, errDetail)
 }
 

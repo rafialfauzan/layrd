@@ -12,9 +12,12 @@ type Service interface {
 	GetUsers(ctx context.Context, page, limit int, role string) ([]User, int64, error)
 	GetUserByID(ctx context.Context, id uint) (*User, error)
 	CreateUser(ctx context.Context, req *CreateUserRequest) (*User, error)
+	Authenticate(ctx context.Context, identifier, password string) (*User, error)
 	UpdateUser(ctx context.Context, id uint, req *UpdateUserRequest) (*User, error)
 	DeleteUser(ctx context.Context, id uint) error
 }
+
+var ErrInvalidCredentials = errors.New("invalid identifier or password")
 
 type service struct {
 	repo Repository
@@ -68,6 +71,24 @@ func (s *service) CreateUser(ctx context.Context, req *CreateUserRequest) (*User
 
 	if err := s.repo.Create(ctx, user); err != nil {
 		return nil, err
+	}
+
+	return user, nil
+}
+
+func (s *service) Authenticate(ctx context.Context, identifier, password string) (*User, error) {
+	user, err := s.repo.FindByEmail(ctx, identifier)
+	if errors.Is(err, database.ErrRecordNotFound) {
+		user, err = s.repo.FindByUsername(ctx, identifier)
+	}
+	if err != nil {
+		if errors.Is(err, database.ErrRecordNotFound) {
+			return nil, ErrInvalidCredentials
+		}
+		return nil, err
+	}
+	if !user.IsActive || !utils.CheckPasswordHash(password, user.Password) {
+		return nil, ErrInvalidCredentials
 	}
 
 	return user, nil

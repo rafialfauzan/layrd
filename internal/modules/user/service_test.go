@@ -6,13 +6,16 @@ import (
 	"testing"
 
 	"github.com/rafialfauzan/layrd/pkg/database"
+	"github.com/rafialfauzan/layrd/pkg/utils"
 	"gorm.io/gorm"
 )
 
 type testUserRepository struct {
-	findByEmailUser *User
-	findByEmailErr  error
-	createdUser     *User
+	findByEmailUser    *User
+	findByEmailErr     error
+	findByUsernameUser *User
+	findByUsernameErr  error
+	createdUser        *User
 }
 
 func (r *testUserRepository) FindByID(context.Context, any) (*User, error) {
@@ -38,7 +41,13 @@ func (r *testUserRepository) FindByEmail(context.Context, string) (*User, error)
 	return r.findByEmailUser, r.findByEmailErr
 }
 func (r *testUserRepository) FindByUsername(context.Context, string) (*User, error) {
-	return nil, database.ErrRecordNotFound
+	if r.findByUsernameErr != nil {
+		return r.findByUsernameUser, r.findByUsernameErr
+	}
+	if r.findByUsernameUser == nil {
+		return nil, database.ErrRecordNotFound
+	}
+	return r.findByUsernameUser, nil
 }
 
 func TestCreateUserDoesNotIgnoreEmailLookupErrors(t *testing.T) {
@@ -86,5 +95,85 @@ func TestCreateUserRejectsDuplicateEmail(t *testing.T) {
 	})
 	if !errors.Is(err, ErrUserAlreadyExists) {
 		t.Fatalf("CreateUser() error = %v, want %v", err, ErrUserAlreadyExists)
+	}
+}
+
+func TestAuthenticateAcceptsEmailOrUsernameAndRejectsInvalidCredentials(t *testing.T) {
+	passwordHash, err := utils.HashPassword("long-password")
+	if err != nil {
+		t.Fatalf("HashPassword() error = %v", err)
+	}
+	activeUser := &User{
+		ID:       1,
+		Username: "tester",
+		Email:    "tester@example.com",
+		Password: passwordHash,
+		Role:     "user",
+		IsActive: true,
+	}
+
+	tests := []struct {
+		name        string
+		identifier  string
+		password    string
+		emailUser   *User
+		emailErr    error
+		username    *User
+		usernameErr error
+		wantErr     error
+	}{
+		{
+			name:       "email",
+			identifier: "tester@example.com",
+			password:   "long-password",
+			emailUser:  activeUser,
+		},
+		{
+			name:       "username",
+			identifier: "tester",
+			password:   "long-password",
+			emailErr:   database.ErrRecordNotFound,
+			username:   activeUser,
+		},
+		{
+			name:       "wrong password",
+			identifier: "tester@example.com",
+			password:   "wrong-password",
+			emailUser:  activeUser,
+			wantErr:    ErrInvalidCredentials,
+		},
+		{
+			name:       "inactive user",
+			identifier: "tester@example.com",
+			password:   "long-password",
+			emailUser:  &User{ID: 1, Password: passwordHash, IsActive: false},
+			wantErr:    ErrInvalidCredentials,
+		},
+		{
+			name:        "unknown user",
+			identifier:  "missing",
+			password:    "long-password",
+			emailErr:    database.ErrRecordNotFound,
+			usernameErr: database.ErrRecordNotFound,
+			wantErr:     ErrInvalidCredentials,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &testUserRepository{
+				findByEmailUser:    tt.emailUser,
+				findByEmailErr:     tt.emailErr,
+				findByUsernameUser: tt.username,
+				findByUsernameErr:  tt.usernameErr,
+			}
+			user, err := NewService(repo).Authenticate(context.Background(), tt.identifier, tt.password)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Authenticate() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && user != activeUser {
+				t.Fatalf("Authenticate() user = %#v, want %#v", user, activeUser)
+			}
+		})
 	}
 }

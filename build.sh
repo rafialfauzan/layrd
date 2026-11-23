@@ -29,9 +29,12 @@ echo "Building Layrd $VERSION ($GIT_COMMIT)..."
 GOOS=linux GOARCH=amd64 go build -ldflags="$LDFLAGS" -o bin/layrd ./cmd/server
 echo "  ✅ Linux   → bin/layrd"
 
-# Build untuk Windows
-GOOS=windows GOARCH=amd64 go build -ldflags="$LDFLAGS" -o bin/layrd.exe ./cmd/server
-echo "  ✅ Windows → bin/layrd.exe"
+# Build untuk Windows (mode GUI console + System Tray tanpa jendela CMD bawaan)
+if [ -f "cmd/server/icon.ico" ] && command -v windres >/dev/null 2>&1; then
+  echo '1 ICON "icon.ico"' | windres --target=pe-x86-64 -I cmd/server -O coff -o cmd/server/rsrc.syso
+fi
+GOOS=windows GOARCH=amd64 go build -ldflags="$LDFLAGS -H=windowsgui" -o bin/layrd_"$VERSION"_windows_amd64.exe ./cmd/server
+echo "  ✅ Windows → bin/layrd_"$VERSION"_windows_amd64.exe"
 
 echo ""
 echo "Build selesai! Binary tersimpan di folder bin/"

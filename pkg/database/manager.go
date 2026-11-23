@@ -1,20 +1,46 @@
 package database
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/rafialfauzan/layrd/pkg/config"
+	applogger "github.com/rafialfauzan/layrd/pkg/logger"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	gormlogger "gorm.io/gorm/logger"
 )
+
+type gormErrorLogger struct {
+	gormlogger.Interface
+}
+
+func (l *gormErrorLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
+	return &gormErrorLogger{Interface: l.Interface.LogMode(level)}
+}
+
+func (l *gormErrorLogger) Error(ctx context.Context, msg string, data ...any) {
+	l.Interface.Error(ctx, msg, data...)
+	applogger.WriteErrorFile("[DB] "+msg, data...)
+}
+
+func (l *gormErrorLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	l.Interface.Trace(ctx, begin, fc, err)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		sql, rows := fc()
+		elapsed := time.Since(begin).Round(time.Microsecond)
+		applogger.WriteErrorFile("[DB] elapsed=%s rows=%d err=%v sql=%s", elapsed, rows, err, sql)
+	}
+}
 
 type DBManager struct {
 	mu  sync.RWMutex
@@ -34,13 +60,23 @@ func (m *DBManager) Connect(dbCfg config.DatabaseConfig, isDebug bool) (*gorm.DB
 		dbCfg.Host, dbCfg.User, dbCfg.Password, dbCfg.DBName, dbCfg.Port, dbCfg.SSLMode,
 	)
 
-	logLevel := logger.Warn
+	logLevel := gormlogger.Silent
 	if isDebug {
-		logLevel = logger.Info
+		logLevel = gormlogger.Info
 	}
 
+	baseLogger := gormlogger.New(
+		log.New(os.Stdout, "\r\n", log.LstdFlags),
+		gormlogger.Config{
+			SlowThreshold:             200 * time.Millisecond,
+			LogLevel:                  logLevel,
+			IgnoreRecordNotFoundError: true,
+			Colorful:                  true,
+		},
+	)
+
 	gormCfg := &gorm.Config{
-		Logger:         logger.Default.LogMode(logLevel),
+		Logger:         &gormErrorLogger{Interface: baseLogger},
 		TranslateError: true,
 	}
 
@@ -72,7 +108,7 @@ func (m *DBManager) Connect(dbCfg config.DatabaseConfig, isDebug bool) (*gorm.DB
 
 	if err := sqlDB.Ping(); err != nil {
 		if closeErr := sqlDB.Close(); closeErr != nil {
-			log.Printf("[DBManager] Failed to close database [%s] after ping failure: %v", dbCfg.Name, closeErr)
+			applogger.Errorf("[DBManager] Failed to close database [%s] after ping failure: %v", dbCfg.Name, closeErr)
 		}
 		return nil, fmt.Errorf("failed to ping database [%s]: %w", dbCfg.Name, err)
 	}
@@ -152,7 +188,7 @@ func (m *DBManager) CloseAll() {
 	for name, db := range m.dbs {
 		if sqlDB, err := db.DB(); err == nil {
 			if err := sqlDB.Close(); err != nil {
-				log.Printf("[DBManager] Error closing database [%s]: %v\n", name, err)
+				applogger.Errorf("[DBManager] Error closing database [%s]: %v", name, err)
 			} else {
 				log.Printf("[DBManager] Closed database [%s]\n", name)
 			}

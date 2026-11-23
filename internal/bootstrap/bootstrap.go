@@ -1,25 +1,42 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/rafialfauzan/layrd/pkg/config"
 	"github.com/rafialfauzan/layrd/pkg/core"
+	"github.com/rafialfauzan/layrd/pkg/logger"
 )
 
 func Run() error {
-	app, err := initializeApp()
+	return RunContext(context.Background())
+}
+
+func RunContext(ctx context.Context) error {
+	app, err := Initialize()
 	if err != nil {
-		return fmt.Errorf("initialize application: %w", err)
+		return err
 	}
 
-	return app.Run()
+	return app.RunContext(ctx)
+}
+
+func Initialize() (*core.App, error) {
+	app, err := initializeApp()
+	if err != nil {
+		return nil, fmt.Errorf("initialize application: %w", err)
+	}
+	return app, nil
 }
 
 func initializeApp() (*core.App, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("load configuration: %w", err)
+	}
+	if err := logger.Init(cfg.ErrorLogPath, cfg.ErrorLogMaxSizeMB); err != nil {
+		return nil, fmt.Errorf("initialize error logger: %w", err)
 	}
 
 	app := core.NewApp(cfg)
@@ -50,10 +67,22 @@ func initializeApp() (*core.App, error) {
 	return app, nil
 }
 
+type MigrateOptions struct {
+	Seed     bool
+	SeedOnly bool
+}
+
 func Migrate() error {
+	return MigrateWithOptions(MigrateOptions{})
+}
+
+func MigrateWithOptions(opts MigrateOptions) error {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
+	}
+	if err := logger.Init(cfg.ErrorLogPath, cfg.ErrorLogMaxSizeMB); err != nil {
+		return fmt.Errorf("initialize error logger: %w", err)
 	}
 
 	app := core.NewApp(cfg)
@@ -66,8 +95,15 @@ func Migrate() error {
 	if err := registerDependencies(app); err != nil {
 		return fmt.Errorf("register dependencies: %w", err)
 	}
-	if err := app.MigrateModules(); err != nil {
-		return fmt.Errorf("run migrations: %w", err)
+	if !opts.SeedOnly {
+		if err := app.MigrateModules(); err != nil {
+			return fmt.Errorf("run migrations: %w", err)
+		}
+	}
+	if opts.Seed || opts.SeedOnly {
+		if err := app.SeedModules(); err != nil {
+			return fmt.Errorf("run seeders: %w", err)
+		}
 	}
 
 	return nil

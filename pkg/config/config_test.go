@@ -65,3 +65,53 @@ func TestLoadConfigSecondaryDatabaseIgnoredWhenBlankOrQuoted(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigSeedDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("SEED_ADMIN_USERNAME", "")
+	t.Setenv("SEED_ADMIN_EMAIL", "")
+	t.Setenv("SEED_ADMIN_PASSWORD", "")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if cfg.Seed.AdminUsername != "admin" || cfg.Seed.AdminEmail != "admin@layrd.local" || cfg.Seed.AdminPassword != "" {
+		t.Fatalf("unexpected default seed config: %#v", cfg.Seed)
+	}
+
+	t.Setenv("SEED_ADMIN_USERNAME", "  superadmin  ")
+	t.Setenv("SEED_ADMIN_EMAIL", "  owner@example.com  ")
+	t.Setenv("SEED_ADMIN_PASSWORD", "strong-secret-pass")
+
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() with seed overrides error = %v", err)
+	}
+	if cfg.Seed.AdminUsername != "superadmin" || cfg.Seed.AdminEmail != "owner@example.com" || cfg.Seed.AdminPassword != "strong-secret-pass" {
+		t.Fatalf("unexpected overridden seed config: %#v", cfg.Seed)
+	}
+}
+
+func TestLoadConfigErrorLogDefaultsAndOverrides(t *testing.T) {
+	t.Setenv("ERROR_LOG_PATH", "")
+	t.Setenv("ERROR_LOG_MAX_SIZE_MB", "")
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if cfg.ErrorLogPath != "./storage/logs/error.log" || cfg.ErrorLogMaxSizeMB != 5 {
+		t.Fatalf("unexpected default error log config: path=%q maxSizeMB=%d", cfg.ErrorLogPath, cfg.ErrorLogMaxSizeMB)
+	}
+
+	t.Setenv("ERROR_LOG_PATH", "./custom/error.log")
+	t.Setenv("ERROR_LOG_MAX_SIZE_MB", "10")
+
+	cfg, err = LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig() override error = %v", err)
+	}
+	if cfg.ErrorLogPath != "./custom/error.log" || cfg.ErrorLogMaxSizeMB != 10 {
+		t.Fatalf("unexpected overridden error log config: path=%q maxSizeMB=%d", cfg.ErrorLogPath, cfg.ErrorLogMaxSizeMB)
+	}
+}

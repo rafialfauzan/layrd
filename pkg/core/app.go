@@ -17,6 +17,7 @@ import (
 
 	"github.com/rafialfauzan/layrd/pkg/config"
 	"github.com/rafialfauzan/layrd/pkg/database"
+	"github.com/rafialfauzan/layrd/pkg/logger"
 	"github.com/rafialfauzan/layrd/pkg/middleware"
 	"github.com/rafialfauzan/layrd/pkg/response"
 	"github.com/rafialfauzan/layrd/pkg/utils"
@@ -43,11 +44,15 @@ func NewApp(cfg *config.Config) *App {
 	router := gin.New()
 
 	isDebug := cfg.GinMode == gin.DebugMode
+	logger.SetConsoleEcho(isDebug)
 
 	// Global Middlewares
-	router.Use(gin.Logger())
-	router.Use(middleware.Recovery(isDebug))
+	if isDebug {
+		router.Use(gin.Logger())
+	}
 	router.Use(middleware.RequestID())
+	router.Use(middleware.ErrorLogger())
+	router.Use(middleware.Recovery(isDebug))
 	router.Use(middleware.CORS(cfg.CORSAllowedOrigins, isDebug))
 	if cfg.RateLimitRPS > 0 {
 		router.Use(middleware.RateLimit(cfg.RateLimitRPS, cfg.RateLimitBurst))
@@ -93,7 +98,7 @@ func (a *App) InitDatabases() error {
 		_, err := a.DBManager.Connect(dbCfg, isDebug)
 		if err != nil {
 			if dbCfg.Optional {
-				log.Printf("[DBManager] Warning: optional database [%s] connection failed: %v (skipping)\n", name, err)
+				logger.Errorf("[DBManager] Warning: optional database [%s] connection failed: %v (skipping)", name, err)
 				continue
 			}
 			return fmt.Errorf("failed to connect to db [%s]: %w", name, err)
@@ -126,8 +131,21 @@ func (a *App) RegisterModule(modules ...Module) error {
 func (a *App) MigrateModules() error {
 	for _, mod := range a.modules {
 		if migMod, ok := mod.(Migrator); ok {
+			log.Printf("[Migration] Migrating module: %s\n", mod.Name())
 			if err := migMod.AutoMigrate(a); err != nil {
 				return fmt.Errorf("migrate module [%s]: %w", mod.Name(), err)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) SeedModules() error {
+	for _, mod := range a.modules {
+		if seedMod, ok := mod.(Seeder); ok {
+			log.Printf("[Seed] Seeding module: %s\n", mod.Name())
+			if err := seedMod.Seed(a); err != nil {
+				return fmt.Errorf("seed module [%s]: %w", mod.Name(), err)
 			}
 		}
 	}
@@ -237,6 +255,11 @@ func (a *App) SetupSPAFS(dist fs.FS) error {
 
 // Run starts the HTTP server with graceful shutdown handling
 func (a *App) Run() error {
+	return a.RunContext(context.Background())
+}
+
+// RunContext starts the HTTP server and performs graceful shutdown when an OS signal arrives or ctx is canceled.
+func (a *App) RunContext(ctx context.Context) error {
 	defer a.DBManager.CloseAll()
 
 	addr := fmt.Sprintf(":%s", a.Config.AppPort)
@@ -253,11 +276,26 @@ func (a *App) Run() error {
 	serverErrors := make(chan error, 1)
 
 	go func() {
-		log.Printf("==================================================")
+		fmt.Println("╭───────╮ ╭───────╮ ╭───────╮ ╭───────╮ ╭─╮   ╭─╮ ╭───────╮")
+		fmt.Println("│ ╭───╮ │ │ ╭───╮ │ │ ╭───╮ │ │ ╭───╮ │ │ │   │ │ │ ╭─────╯")
+		fmt.Println("│ ╰───╯ │ │ ╰───╯ │ │ │   │ │ │ ╰───╯ │ │ │   │ │ │ ╰─────╮")
+		fmt.Println("│ ╭─────╯ │ ╭─╮ ╭─╯ │ │   │ │ │ ╭───╮ │ │ │   │ │ ╰─────╮ │")
+		fmt.Println("│ │       │ │ │ ╰─╮ │ ╰───╯ │ │ ╰───╯ │ │ ╰───╯ │ ╭─────╯ │")
+		fmt.Println("╰─╯       ╰─╯ ╰───╯ ╰───────╯ ╰───────╯ ╰───────╯ ╰───────╯")
+		fmt.Println("╭───────╮ ╭─╮     ╭─╮ ╭───────╮ ╭─────────╮ ╭───────╮ ╭─╮     ╭─╮ ")
+		fmt.Println("│ ╭─────╯ │ ╰─╮ ╭─╯ │ │ ╭─────╯ ╰───╮ ╭───╯ │ ╭─────╯ │ ╰─╮ ╭─╯ │ ")
+		fmt.Println("│ ╰─────╮ ╰─╮ ╰─╯ ╭─╯ │ ╰─────╮     │ │     │ ╰───╮   │   ╰─╯   │ ")
+		fmt.Println("╰─────╮ │   ╰─╮ ╭─╯   ╰─────╮ │     │ │     │ ╭───╯   │ ╭─────╮ │ ")
+		fmt.Println("╭─────╯ │     │ │     ╭─────╯ │     │ │     │ ╰─────╮ │ │     │ │ ")
+		fmt.Println("╰───────╯     ╰─╯     ╰───────╯     ╰─╯     ╰───────╯ ╰─╯     ╰─╯ ")
+		fmt.Println("==================================================================")
 		log.Printf(" 🚀 %s is running on port %s (%s mode)", a.Config.AppName, a.Config.AppPort, a.Config.AppEnv)
 		log.Printf(" API Base URL: http://localhost:%s%s", a.Config.AppPort, a.Config.APIPrefix)
 		log.Printf(" Health Check: http://localhost:%s/health", a.Config.AppPort)
-		log.Printf("==================================================")
+		if a.Config.SPAEnabled {
+			log.Printf(" SPA Frontend: http://localhost:%s/login", a.Config.AppPort)
+		}
+		fmt.Println("===================================================================")
 
 		serverErrors <- a.httpServer.ListenAndServe()
 	}()
@@ -274,18 +312,28 @@ func (a *App) Run() error {
 		}
 	case sig := <-shutdown:
 		log.Printf("[Framework] Received shutdown signal: %v. Initiating graceful shutdown...", sig)
-
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		// Stop HTTP server
-		if err := a.httpServer.Shutdown(ctx); err != nil {
-			a.httpServer.Close()
-			return fmt.Errorf("could not stop server gracefully: %w", err)
+		if err := a.shutdownServer(); err != nil {
+			return err
 		}
-
-		log.Println("[Framework] Graceful shutdown completed cleanly.")
+	case <-ctx.Done():
+		log.Println("[Framework] Shutdown requested. Initiating graceful shutdown...")
+		if err := a.shutdownServer(); err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+func (a *App) shutdownServer() error {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := a.httpServer.Shutdown(shutdownCtx); err != nil {
+		a.httpServer.Close()
+		return fmt.Errorf("could not stop server gracefully: %w", err)
+	}
+
+	log.Println("[Framework] Graceful shutdown completed cleanly.")
 	return nil
 }

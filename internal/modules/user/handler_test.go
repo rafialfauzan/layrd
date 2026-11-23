@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,8 @@ import (
 
 type testUserService struct {
 	getUsersErr error
+	authUser    *User
+	authErr     error
 }
 
 func (s *testUserService) GetUsers(_ context.Context, _, _ int, _ string) ([]User, int64, error) {
@@ -26,6 +29,9 @@ func (*testUserService) GetUserByID(context.Context, uint) (*User, error) {
 func (*testUserService) CreateUser(context.Context, *CreateUserRequest) (*User, error) {
 	return &User{ID: 1, Role: "user"}, nil
 }
+func (s *testUserService) Authenticate(context.Context, string, string) (*User, error) {
+	return s.authUser, s.authErr
+}
 func (*testUserService) UpdateUser(context.Context, uint, *UpdateUserRequest) (*User, error) {
 	return &User{ID: 1}, nil
 }
@@ -36,7 +42,7 @@ func TestUserRoutesRequireJWTAndValidatePagination(t *testing.T) {
 	service := &testUserService{}
 	tokenService := utils.NewTokenService("test-secret-that-is-long-enough-123", 1)
 	module := &Module{
-		handler:      NewHandler(service, &config.Config{}),
+		handler:      NewHandler(service, &config.Config{}, tokenService),
 		tokenService: tokenService,
 	}
 	router := gin.New()
@@ -79,5 +85,58 @@ func TestUserRoutesRequireJWTAndValidatePagination(t *testing.T) {
 	}
 	if strings.Contains(failingResponse.Body.String(), "sensitive database detail") {
 		t.Fatal("internal error detail was exposed in the response")
+	}
+}
+
+func TestLoginReturnsBearerTokenAndRejectsInvalidCredentials(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service := &testUserService{
+		authUser: &User{ID: 7, Username: "tester", Email: "tester@example.com", Role: "user", IsActive: true},
+	}
+	tokenService := utils.NewTokenService("test-secret-that-is-long-enough-123", 1)
+	module := &Module{
+		handler:      NewHandler(service, &config.Config{}, tokenService),
+		tokenService: tokenService,
+	}
+	router := gin.New()
+	module.RegisterRoutes(router.Group("/api/v1"))
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(
+		`{"identifier":"tester","password":"long-password"}`,
+	))
+	request.Header.Set("Content-Type", "application/json")
+	loginResponse := httptest.NewRecorder()
+	router.ServeHTTP(loginResponse, request)
+	if loginResponse.Code != http.StatusOK {
+		t.Fatalf("login status = %d, want %d; body: %s", loginResponse.Code, http.StatusOK, loginResponse.Body.String())
+	}
+
+	var body struct {
+		Data LoginResponse `json:"data"`
+	}
+	if err := json.Unmarshal(loginResponse.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	if body.Data.AccessToken == "" || body.Data.TokenType != "Bearer" {
+		t.Fatalf("login response token = %#v, want bearer token", body.Data)
+	}
+	claims, err := tokenService.ValidateToken(body.Data.AccessToken)
+	if err != nil {
+		t.Fatalf("ValidateToken() error = %v", err)
+	}
+	if claims.UserID != "7" || claims.Username != "tester" {
+		t.Fatalf("token claims = %#v, want user 7 tester", claims)
+	}
+
+	service.authUser = nil
+	service.authErr = ErrInvalidCredentials
+	failedRequest := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(
+		`{"identifier":"tester","password":"wrong-password"}`,
+	))
+	failedRequest.Header.Set("Content-Type", "application/json")
+	failedResponse := httptest.NewRecorder()
+	router.ServeHTTP(failedResponse, failedRequest)
+	if failedResponse.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid credentials status = %d, want %d", failedResponse.Code, http.StatusUnauthorized)
 	}
 }

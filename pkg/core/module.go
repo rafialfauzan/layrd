@@ -20,3 +20,8 @@ type Initializer interface {
 type Migrator interface {
 	AutoMigrate(app *App) error
 }
+
+// Seeder is an optional interface modules can implement for explicit initial data seeding.
+type Seeder interface {
+	Seed(app *App) error
+}

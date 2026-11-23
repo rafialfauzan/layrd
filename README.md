@@ -109,6 +109,19 @@ Binary akan menyajikan frontend tertanam saat `SPA_ENABLED=true`; folder `fronte
 tidak perlu disertakan saat menjalankan binary. Setiap perubahan frontend memerlukan
 build frontend dan build Go ulang.
 
+Khusus build Windows melalui `build.sh` (`-H=windowsgui`), aplikasi berjalan dengan
+jendela console native yang langsung tampil saat dibuka dan akan bersembunyi ke
+**System Tray** saat tombol `X` diklik (server tetap aktif). Klik kanan ikon di
+System Tray menyediakan menu **Show/Hide Console**, **Buka di Browser**, dan **Exit**
+(dengan dialog konfirmasi). Jika ingin menjalankan di terminal biasa tanpa tray di
+Windows, gunakan flag `-no-tray`.
+
+Seluruh log error (HTTP 4xx/5xx, panic recovery beserta stack trace, error handler
+internal, error query database, dan error startup/migrasi) dicatat otomatis ke
+`./storage/logs/error.log` (dapat diubah via `ERROR_LOG_PATH`, dengan rotasi otomatis
+`ERROR_LOG_MAX_SIZE_MB=5` MB) dan dapat dibuka langsung menggunakan Notepad saat server
+sedang berjalan.
+
 ---
 
 ## 🚀 Cara Menambah Modul Baru
@@ -176,8 +189,22 @@ database dan membuat database kosong, jalankan migrasi secara eksplisit:
 ```bash
 go run ./cmd/migrate
 ```
-Perintah ini menjalankan migrator module yang terdaftar. Tinjau perubahan schema
-dan gunakan mekanisme backup/roll-forward yang sesuai sebelum menjalankannya di production.
+Untuk sekaligus menjalankan seeder awal (akun admin awal di semua environment serta
+sampel produk awal pada environment non-production), gunakan flag `-seed`:
+```bash
+go run ./cmd/migrate -seed
+```
+Untuk menjalankan seeder saja tanpa migrasi schema, gunakan `-seed-only`:
+```bash
+go run ./cmd/migrate -seed-only
+```
+Seeder bersifat idempoten dan mendukung PostgreSQL maupun MySQL. Kredensial admin awal
+dapat diatur melalui `SEED_ADMIN_USERNAME`, `SEED_ADMIN_EMAIL`, dan `SEED_ADMIN_PASSWORD`
+di `.env` (default development: `admin` / `admin@layrd.local` / `admin12345`; di
+environment `production`, `SEED_ADMIN_PASSWORD` wajib diisi secara eksplisit).
+Perintah ini menjalankan migrator module yang terdaftar sesuai urutan dependensi
+(`users`, `products`, `sales`). Tinjau perubahan schema dan gunakan mekanisme
+backup/roll-forward yang sesuai sebelum menjalankannya di production.
 
 ---
 

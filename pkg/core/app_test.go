@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rafialfauzan/layrd/pkg/config"
@@ -16,12 +19,17 @@ import (
 
 type migrationTestModule struct {
 	migrated bool
+	seeded   bool
 }
 
 func (*migrationTestModule) Name() string                    { return "migration-test" }
 func (*migrationTestModule) RegisterRoutes(*gin.RouterGroup) {}
 func (m *migrationTestModule) AutoMigrate(*App) error {
 	m.migrated = true
+	return nil
+}
+func (m *migrationTestModule) Seed(*App) error {
+	m.seeded = true
 	return nil
 }
 
@@ -36,11 +44,23 @@ func TestModuleMigrationsAreExplicit(t *testing.T) {
 	if module.migrated {
 		t.Fatal("module migrated during registration")
 	}
+	if module.seeded {
+		t.Fatal("module seeded during registration")
+	}
 	if err := app.MigrateModules(); err != nil {
 		t.Fatalf("MigrateModules() error = %v", err)
 	}
 	if !module.migrated {
 		t.Fatal("MigrateModules() did not invoke the module migrator")
+	}
+	if module.seeded {
+		t.Fatal("MigrateModules() unexpectedly invoked the module seeder")
+	}
+	if err := app.SeedModules(); err != nil {
+		t.Fatalf("SeedModules() error = %v", err)
+	}
+	if !module.seeded {
+		t.Fatal("SeedModules() did not invoke the module seeder")
 	}
 }
 
@@ -216,4 +236,63 @@ func TestWebSocketCanBeDisabled(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for disabled /ws route, got %d", w.Code)
 	}
+}
+
+func TestRunContextGracefulShutdown(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	app := NewApp(&config.Config{
+		AppName:   "TestApp",
+		AppEnv:    "test",
+		AppPort:   "0",
+		GinMode:   gin.TestMode,
+		APIPrefix: "/api/v1",
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	if err := app.RunContext(ctx); err != nil {
+		t.Fatalf("RunContext() error = %v", err)
+	}
+}
+
+func TestHTTPLoggingOnlyEnabledInDebugMode(t *testing.T) {
+	origWriter := gin.DefaultWriter
+	origMode := gin.Mode()
+	defer func() {
+		gin.DefaultWriter = origWriter
+		gin.SetMode(origMode)
+	}()
+
+	t.Run("release mode omits HTTP access logs", func(t *testing.T) {
+		var buf bytes.Buffer
+		gin.DefaultWriter = &buf
+
+		app := NewApp(&config.Config{GinMode: gin.ReleaseMode, APIPrefix: "/api/v1"})
+		w := httptest.NewRecorder()
+		app.Router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("expected no HTTP logs in release mode, got %q", buf.String())
+		}
+	})
+
+	t.Run("debug mode logs HTTP requests", func(t *testing.T) {
+		var buf bytes.Buffer
+		gin.DefaultWriter = &buf
+
+		app := NewApp(&config.Config{GinMode: gin.DebugMode, APIPrefix: "/api/v1"})
+		w := httptest.NewRecorder()
+		app.Router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+		}
+		if !strings.Contains(buf.String(), "/health") {
+			t.Fatalf("expected HTTP log containing /health in debug mode, got %q", buf.String())
+		}
+	})
 }

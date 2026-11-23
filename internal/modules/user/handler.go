@@ -2,12 +2,12 @@ package user
 
 import (
 	"errors"
-	"log"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rafialfauzan/layrd/pkg/config"
 	"github.com/rafialfauzan/layrd/pkg/database"
+	"github.com/rafialfauzan/layrd/pkg/logger"
 	"github.com/rafialfauzan/layrd/pkg/response"
 	"github.com/rafialfauzan/layrd/pkg/utils"
 )
@@ -15,19 +15,59 @@ import (
 const maxUserPageSize = 100
 
 type Handler struct {
-	service  Service
-	uploader *utils.Uploader
+	service      Service
+	uploader     *utils.Uploader
+	tokenService *utils.TokenService
 }
 
-func NewHandler(service Service, cfg *config.Config) *Handler {
+func NewHandler(service Service, cfg *config.Config, tokenService *utils.TokenService) *Handler {
 	uploader := utils.NewUploader(cfg.StoragePath, cfg.StorageURL).
 		WithAllowedExts(".jpg", ".jpeg", ".png", ".webp").
 		WithMaxSize(2 * 1024 * 1024)
 
 	return &Handler{
-		service:  service,
-		uploader: uploader,
+		service:      service,
+		uploader:     uploader,
+		tokenService: tokenService,
 	}
+}
+
+func (h *Handler) Login(c *gin.Context) {
+	var req LoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid login data", nil)
+		return
+	}
+
+	user, err := h.service.Authenticate(c.Request.Context(), req.Identifier, req.Password)
+	if err != nil {
+		if errors.Is(err, ErrInvalidCredentials) {
+			response.Unauthorized(c, "Invalid identifier or password")
+			return
+		}
+		logger.Errorf("[User] Failed to authenticate user: %v", err)
+		response.InternalError(c, "Failed to authenticate user", nil)
+		return
+	}
+
+	token, err := h.tokenService.GenerateToken(strconv.FormatUint(uint64(user.ID), 10), user.Username, user.Role, nil)
+	if err != nil {
+		logger.Errorf("[User] Failed to generate login token: %v", err)
+		response.InternalError(c, "Failed to authenticate user", nil)
+		return
+	}
+
+	response.OK(c, "Login successful", LoginResponse{
+		AccessToken: token,
+		TokenType:   "Bearer",
+		User: LoginUser{
+			ID:       user.ID,
+			Username: user.Username,
+			Email:    user.Email,
+			Role:     user.Role,
+			Avatar:   user.Avatar,
+		},
+	})
 }
 
 func (h *Handler) GetUsers(c *gin.Context) {
@@ -48,7 +88,7 @@ func (h *Handler) GetUsers(c *gin.Context) {
 
 	users, total, err := h.service.GetUsers(c.Request.Context(), page, limit, c.Query("role"))
 	if err != nil {
-		log.Printf("[User] Failed to fetch users: %v", err)
+		logger.Errorf("[User] Failed to fetch users: %v", err)
 		response.InternalError(c, "Failed to fetch users", nil)
 		return
 	}
@@ -68,7 +108,7 @@ func (h *Handler) GetUserByID(c *gin.Context) {
 			response.NotFound(c, "User not found")
 			return
 		}
-		log.Printf("[User] Failed to fetch user: %v", err)
+		logger.Errorf("[User] Failed to fetch user: %v", err)
 		response.InternalError(c, "Failed to fetch user", nil)
 		return
 	}
@@ -89,7 +129,7 @@ func (h *Handler) CreateUser(c *gin.Context) {
 			response.Conflict(c, "Username or email already registered")
 			return
 		}
-		log.Printf("[User] Failed to create user: %v", err)
+		logger.Errorf("[User] Failed to create user: %v", err)
 		response.InternalError(c, "Failed to create user", nil)
 		return
 	}
@@ -115,7 +155,7 @@ func (h *Handler) UpdateUser(c *gin.Context) {
 			response.NotFound(c, "User not found")
 			return
 		}
-		log.Printf("[User] Failed to update user: %v", err)
+		logger.Errorf("[User] Failed to update user: %v", err)
 		response.InternalError(c, "Failed to update user", nil)
 		return
 	}
@@ -134,7 +174,7 @@ func (h *Handler) DeleteUser(c *gin.Context) {
 			response.NotFound(c, "User not found")
 			return
 		}
-		log.Printf("[User] Failed to delete user: %v", err)
+		logger.Errorf("[User] Failed to delete user: %v", err)
 		response.InternalError(c, "Failed to delete user", nil)
 		return
 	}
@@ -160,7 +200,7 @@ func (h *Handler) UploadAvatar(c *gin.Context) {
 			response.BadRequest(c, err.Error(), nil)
 			return
 		}
-		log.Printf("[User] Failed to save avatar: %v", err)
+		logger.Errorf("[User] Failed to save avatar: %v", err)
 		response.InternalError(c, "Failed to save avatar", nil)
 		return
 	}
@@ -168,13 +208,13 @@ func (h *Handler) UploadAvatar(c *gin.Context) {
 	user, err := h.service.UpdateUser(c.Request.Context(), id, &UpdateUserRequest{Avatar: &result.URL})
 	if err != nil {
 		if cleanupErr := h.uploader.DeleteFile(result.RelativePath); cleanupErr != nil {
-			log.Printf("[User] Failed to remove orphaned avatar: %v", cleanupErr)
+			logger.Errorf("[User] Failed to remove orphaned avatar: %v", cleanupErr)
 		}
 		if errors.Is(err, database.ErrRecordNotFound) {
 			response.NotFound(c, "User not found")
 			return
 		}
-		log.Printf("[User] Failed to update user avatar: %v", err)
+		logger.Errorf("[User] Failed to update user avatar: %v", err)
 		response.InternalError(c, "Failed to update user avatar", nil)
 		return
 	}
