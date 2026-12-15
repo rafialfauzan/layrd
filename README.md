@@ -35,7 +35,7 @@ git clone github.com/rafialfauzan/layrd
 ## 📁 Struktur Direktori
 
 ```
-barong-framework/
+layrd/
 ├── cmd/
 │   ├── server/
 │   │   └── main.go                  # Entry point aplikasi
