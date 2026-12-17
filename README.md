@@ -35,8 +35,10 @@ git clone github.com/rafialfauzan/layrd
 ## 📁 Struktur Direktori
 
 ```
-barong-framework/
+layrd/
 ├── cmd/
+│   ├── layrd/
+│   │   └── main.go                  # CLI generator modul (`make:module`)
 │   ├── server/
 │   │   └── main.go                  # Entry point aplikasi
 │   └── migrate/
@@ -50,11 +52,11 @@ barong-framework/
 │   ├── buildinfo/                   # Metadata versi yang diisi saat build
 │   └── modules/                     # Domain modules aplikasi
 │       ├── user/                    # Modul User (model, repo, service, handler, routes)
-│           ├── model.go
-│           ├── repository.go        # Embed BaseRepository[User]
-│           ├── service.go
-│           ├── handler.go
-│           └── module.go
+│       │   ├── model.go
+│       │   ├── repository.go        # Embed BaseRepository[User]
+│       │   ├── service.go
+│       │   ├── handler.go
+│       │   └── module.go
 │       └── product/                 # Modul katalog produk dan API CRUD
 ├── pkg/
 │   ├── config/
@@ -126,7 +128,29 @@ sedang berjalan.
 
 ## 🚀 Cara Menambah Modul Baru
 
-Membuat modul baru sangat sederhana:
+### Cara Cepat dengan CLI Generator
+
+Anda dapat membuat kerangka modul lengkap sekaligus melakukan auto-wiring ke `internal/bootstrap/dependencies.go` menggunakan perintah:
+
+```bash
+go run ./cmd/layrd make:module <name>
+```
+
+Secara default, perintah ini akan:
+1. Membuat folder `internal/modules/<name>/` berisi `model.go`, `repository.go`, `service.go`, `handler.go`, dan `module.go` (termasuk kerangka CRUD, `AutoMigrate`, dan `Seed`, serta proteksi middleware JWT).
+2. Mendaftarkan import dan `<name>.NewModule(app)` secara otomatis ke `internal/bootstrap/dependencies.go`.
+
+Jika endpoint modul ingin dibuat publik tanpa middleware JWT, tambahkan flag `--public`:
+
+```bash
+go run ./cmd/layrd make:module <name> --public
+```
+
+Setelah itu, sesuaikan field di `model.go` dan jalankan `go run ./cmd/migrate` untuk memigrasikan tabel baru.
+
+### Cara Manual
+
+Membuat modul baru secara manual juga sederhana:
 
 ### 1. Definisikan Model
 ```go
